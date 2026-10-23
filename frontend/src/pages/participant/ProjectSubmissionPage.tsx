@@ -478,7 +478,7 @@ export const ProjectSubmissionPage: React.FC<ProjectSubmissionPageProps> = ({
           let eventId = reg.eventId;
           let eventData: any = null;
           if (eventId) {
-            eventData = await fetchEventById(eventId).catch(() => null);
+            eventData = await fetchEventById(eventId, true).catch(() => null);
           }
           if (!eventData && reg.eventTitle) {
             const allEvs = await fetchEvents().catch(() => []);
@@ -515,7 +515,7 @@ export const ProjectSubmissionPage: React.FC<ProjectSubmissionPageProps> = ({
     let pollEv: any = null;
     const loadEv = async () => {
       try {
-        const evData = await fetchEventById(currentEventId).catch(() => null);
+        const evData = await fetchEventById(currentEventId, true).catch(() => null);
         if (evData) {
           if (evData.lockedSteps) setEventLockedSteps(evData.lockedSteps);
           else setEventLockedSteps({});
@@ -1416,7 +1416,11 @@ AI Verse Competition Platform • Participant Submission
                 return Number(itemRound) === currentTeamRound;
               });
 
-              if (filteredProblemStatements.length === 0 && availableProblemStatements.length === 0) return null;
+              // Fallback: If no problem statements are strictly assigned to this round, but problem statements exist for the event,
+              // show all available statements so participants can still see and select official problem statements!
+              const displayStatements = filteredProblemStatements.length > 0 ? filteredProblemStatements : availableProblemStatements;
+
+              if (displayStatements.length === 0 && availableProblemStatements.length === 0) return null;
 
               return (
                 <div className="space-y-4 p-5 bg-slate-50/80 border border-slate-200/90 rounded-3xl">
@@ -1430,11 +1434,16 @@ AI Verse Competition Platform • Participant Submission
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-200/60 pb-3.5">
                     <div className="flex items-center gap-2">
                       <label className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-[#2563EB]" /> Official Event Problem Statements ({filteredProblemStatements.length})
+                        <Sparkles className="w-4 h-4 text-[#2563EB]" /> Official Event Problem Statements ({displayStatements.length})
                       </label>
-                      {currentTeamRound > 1 && (
+                      {filteredProblemStatements.length > 0 && currentTeamRound > 1 && (
                         <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-800 border border-indigo-200">
                           Round {currentTeamRound}
+                        </span>
+                      )}
+                      {filteredProblemStatements.length === 0 && availableProblemStatements.length > 0 && (
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
+                          All Event Challenge Tracks
                         </span>
                       )}
                     </div>
@@ -1453,7 +1462,7 @@ AI Verse Competition Platform • Participant Submission
                     </div>
                   </div>
 
-                  {filteredProblemStatements.length === 0 ? (
+                  {displayStatements.length === 0 ? (
                     <div className="p-6 text-center bg-white rounded-2xl border border-slate-200 space-y-2">
                       <p className="text-xs font-bold text-slate-600">
                         No official problem statements specifically assigned for Round {currentTeamRound} yet.
@@ -1464,7 +1473,7 @@ AI Verse Competition Platform • Participant Submission
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {filteredProblemStatements.map((item, idx) => {
+                      {displayStatements.map((item, idx) => {
                         const psKey = item.id || item.code || `ps_${idx + 1}`;
                         const isSelected = selectedPsId === item.id || selectedPsId === item.code;
                         const takenByTeam = takenPsMap[item.id] || takenPsMap[item.code] || takenPsMap[psKey];

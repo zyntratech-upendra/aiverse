@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const mongoose = require('mongoose');
 const Album = require('../models/Album');
-const connectDB = require('../config/db');
 const { optionalAuth, requireAdmin } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { pick } = require('../utils/sanitize');
@@ -44,10 +43,6 @@ router.get(
   '/',
   optionalAuth,
   asyncHandler(async (req, res) => {
-    try {
-      await connectDB();
-    } catch (e) {}
-
     const { eventId, category, status } = req.query;
     const cacheKey = `albums_${eventId || ''}_${category || ''}_${status || ''}`;
     const now = Date.now();

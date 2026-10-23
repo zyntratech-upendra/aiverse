@@ -22,6 +22,47 @@ export interface SendResendEmailParams {
   }>;
 }
 
+// Strict RFC 5322 standard email regex (user@domain.ext)
+export const EMAIL_FORMAT_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+export const FORMATTED_EMAIL_REGEX = /^[^<>]+<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+>$/;
+
+export const isValidEmailAddress = (email?: string): boolean => {
+  if (!email || typeof email !== "string") return false;
+  const clean = email.replace(/^["']|["']$/g, "").trim();
+  return EMAIL_FORMAT_REGEX.test(clean) || FORMATTED_EMAIL_REGEX.test(clean);
+};
+
+export const isCollegeDomainEmail = (email?: string): boolean => {
+  if (!email || typeof email !== "string") return false;
+  const lower = email.toLowerCase().trim();
+  return (
+    lower.endsWith("@vishnu.edu.in") ||
+    lower.includes(".edu.in") ||
+    lower.includes(".ac.in") ||
+    lower.endsWith(".edu")
+  );
+};
+
+export const sanitizeRecipients = (toInput: string | string[]): string[] => {
+  if (!toInput) return [];
+  const rawList = Array.isArray(toInput) ? toInput : [toInput];
+  const cleaned: string[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== "string") continue;
+    const parts = item.split(/[,;]+/);
+    for (const part of parts) {
+      const trimmed = part.replace(/^["']|["']$/g, "").trim();
+      if (!trimmed) continue;
+      if (isValidEmailAddress(trimmed)) {
+        cleaned.push(trimmed);
+      }
+    }
+  }
+
+  return Array.from(new Set(cleaned));
+};
+
 const sanitizeEmailField = (val?: string | string[], fallback: string = ""): string => {
   if (!val) return fallback;
   if (Array.isArray(val)) return val.map(v => v.replace(/^["']|["']$/g, "").trim()).join(", ");
@@ -39,7 +80,14 @@ export const sendResendEmail = async ({
   headers,
   attachments,
 }: SendResendEmailParams): Promise<{ success: boolean; data?: any; error?: string }> => {
-  const recipients = Array.isArray(to) ? to : [to];
+  const recipients = sanitizeRecipients(to);
+
+  if (recipients.length === 0) {
+    const errorMsg = "Invalid `to` field. The email address needs to follow the `email@example.com` or `Name <email@example.com>` format. Please verify the recipient's personal email.";
+    console.error("Email API Error:", errorMsg, "Original to input was:", to);
+    return { success: false, error: errorMsg };
+  }
+
   const defaultFrom = (import.meta.env.VITE_RESEND_FROM_EMAIL as string) || "AI Verse <events@aiversevitb.in>";
   const defaultReplyTo = (import.meta.env.VITE_RESEND_REPLY_TO as string) || "aiverse@vishnu.edu.in";
 

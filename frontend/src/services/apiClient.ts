@@ -1,4 +1,5 @@
 export const PROD_API_BASE = 'https://aiversevitb.in/api';
+import { dataCache } from '../utils/dataCache';
 
 export const getApiBase = (): string => {
   if (typeof window !== 'undefined') {
@@ -594,7 +595,12 @@ export async function fetchEventById(id: string, forceRefresh = false) {
 
 export async function createEvent(eventObj: any) {
   await ensureAuthToken();
-  clearApiCache('event');
+  clearApiCache();
+  dataCache.invalidate('faculty_events');
+  dataCache.invalidate('events');
+  dataCache.invalidate('public_events');
+  dataCache.invalidate('all_events');
+  dataCache.invalidate('org_dashboard_events');
   const res = await fetch(`${API_BASE}/events`, {
     method: 'POST',
     headers: authHeaders(),
@@ -609,7 +615,14 @@ export async function createEvent(eventObj: any) {
 
 export async function updateEvent(eventId: string, patch: any) {
   await ensureAuthToken();
-  clearApiCache('event');
+  clearApiCache();
+  dataCache.invalidate('faculty_events');
+  dataCache.invalidate('events');
+  dataCache.invalidate('public_events');
+  dataCache.invalidate('all_events');
+  dataCache.invalidate('org_dashboard_events');
+  dataCache.remove(`event_detail_${eventId}`);
+  dataCache.remove(`event:${eventId}`);
   const res = await fetch(`${API_BASE}/events/${encodeURIComponent(eventId)}`, {
     method: 'PUT',
     headers: authHeaders(),
@@ -624,7 +637,14 @@ export async function updateEvent(eventId: string, patch: any) {
 
 export async function deleteEvent(eventId: string) {
   await ensureAuthToken();
-  clearApiCache('event');
+  clearApiCache();
+  dataCache.invalidate('faculty_events');
+  dataCache.invalidate('events');
+  dataCache.invalidate('public_events');
+  dataCache.invalidate('all_events');
+  dataCache.invalidate('org_dashboard_events');
+  dataCache.remove(`event_detail_${eventId}`);
+  dataCache.remove(`event:${eventId}`);
   const res = await fetch(`${API_BASE}/events/${encodeURIComponent(eventId)}`, {
     method: 'DELETE',
     headers: authHeaders(),

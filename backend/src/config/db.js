@@ -6,7 +6,10 @@ try {
 }
 const mongoose = require('mongoose');
 
-let isConnected = false;
+// Increase query buffer timeout to 30 seconds for initial cold connections
+mongoose.set('bufferTimeoutMS', 30000);
+
+let connectionPromise = null;
 
 const MAX_RETRIES = 5;
 const RETRY_DELAY_MS = 3000;
@@ -14,45 +17,62 @@ const RETRY_DELAY_MS = 3000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const connectDB = async () => {
-  if (isConnected || mongoose.connection.readyState === 1) {
+  // If already connected, return immediately
+  if (mongoose.connection.readyState === 1) {
     return mongoose.connection;
+  }
+
+  // If a connection attempt is currently in progress, return the active promise
+  if (connectionPromise) {
+    return connectionPromise;
   }
 
   const mongoURI = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://localhost:27017/ai-verse';
 
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      console.log(`MongoDB connection attempt ${attempt}/${MAX_RETRIES}...`);
-      const conn = await mongoose.connect(mongoURI, {
-        maxPoolSize: 50,
-        minPoolSize: 1,
-        family: 4,
-        maxIdleTimeMS: 30000,
-        serverSelectionTimeoutMS: 10000,
-        connectTimeoutMS: 15000,
-        socketTimeoutMS: 30000,
-        heartbeatFrequencyMS: 10000,
-        retryWrites: true,
-        retryReads: true,
-      });
-      isConnected = true;
-      console.log(`MongoDB Connected: ${conn.connection.host}/${conn.connection.name} (Pool: min=10, max=100)`);
-      return conn;
-    } catch (error) {
-      console.error(`MongoDB Connection Error (attempt ${attempt}/${MAX_RETRIES}): ${error.message}`);
-      if (attempt < MAX_RETRIES) {
-        const delay = RETRY_DELAY_MS * attempt;
-        console.log(`Retrying in ${delay / 1000}s...`);
-        await sleep(delay);
-      } else {
-        console.error('All MongoDB connection attempts failed. Server will start without DB.');
+  connectionPromise = (async () => {
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        console.log(`MongoDB connection attempt ${attempt}/${MAX_RETRIES}...`);
+        const conn = await mongoose.connect(mongoURI, {
+          maxPoolSize: 50,
+          minPoolSize: 2,
+          family: 4,
+          maxIdleTimeMS: 120000,
+          serverSelectionTimeoutMS: 20000,
+          connectTimeoutMS: 20000,
+          socketTimeoutMS: 45000,
+          heartbeatFrequencyMS: 10000,
+          retryWrites: true,
+          retryReads: true,
+        });
+
+        const host = conn.connection?.host || mongoose.connection?.host || 'remote-cluster';
+        const name = conn.connection?.name || mongoose.connection?.name || 'ai-verse';
+        console.log(`MongoDB Connected: ${host}/${name} (Pool: min=2, max=50)`);
+        return conn;
+      } catch (error) {
+        console.error(`MongoDB Connection Error (attempt ${attempt}/${MAX_RETRIES}): ${error.message}`);
+        if (attempt < MAX_RETRIES) {
+          const delay = RETRY_DELAY_MS * attempt;
+          console.log(`Retrying in ${delay / 1000}s...`);
+          await sleep(delay);
+        } else {
+          console.error('All MongoDB connection attempts failed. Server will start without DB.');
+          throw error;
+        }
       }
     }
-  }
+  })()
+    .catch((err) => {
+      connectionPromise = null;
+      throw err;
+    });
+
+  return connectionPromise;
 };
 
 mongoose.connection.on('disconnected', () => {
-  isConnected = false;
+  connectionPromise = null;
   console.warn('MongoDB disconnected. Will reconnect on next request...');
 });
 
@@ -61,7 +81,6 @@ mongoose.connection.on('error', (err) => {
 });
 
 mongoose.connection.on('reconnected', () => {
-  isConnected = true;
   console.log('MongoDB reconnected successfully.');
 });
 

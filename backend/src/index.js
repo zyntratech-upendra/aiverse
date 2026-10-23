@@ -37,9 +37,6 @@ const app = express();
 // Trust proxy for AWS ALB / ELB / CloudFront / Nginx reverse proxies
 app.set('trust proxy', 1);
 
-// Database Connection
-connectDB();
-
 // Middlewares
 app.use(compression({
   threshold: 1024, // compress responses above 1KB
@@ -105,6 +102,22 @@ app.get('/api', (req, res) => {
   });
 });
 
+// Ensure Database Connection for API Requests (especially on cold starts or serverless)
+app.use(['/api', '/auth'], async (req, res, next) => {
+  if (req.method === 'OPTIONS') {
+    return next();
+  }
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    return res.status(503).json({
+      success: false,
+      error: 'Database connection is still establishing or temporarily unavailable. Please retry in a few moments.',
+    });
+  }
+});
+
 // API Routes
 app.use('/api/auth', authRouter);
 app.use('/auth', authRouter); // Root alias compatibility
@@ -140,27 +153,40 @@ app.use(errorHandler);
 // Server Listener (only start listener in standalone node environment, not under Vercel serverless)
 if (process.env.VERCEL !== '1' && process.env.NODE_ENV !== 'test') {
   const PORT = process.env.PORT || 4000;
-  const server = app.listen(PORT, () => {
-    console.log(`=========================================`);
-    console.log(`🚀 AI Verse Server running on port ${PORT}`);
-    console.log(`📡 Health check: http://localhost:${PORT}/health`);
-    console.log(`📡 API Base:     http://localhost:${PORT}/api`);
-    console.log(`=========================================`);
-  });
 
-  // Graceful Shutdown
-  const handleShutdown = (signal) => {
-    console.log(`\nReceived ${signal}. Gracefully shutting down...`);
-    server.close(async () => {
-      console.log('HTTP server closed.');
-      await mongoose.connection.close(false);
-      console.log('MongoDB connection closed.');
-      process.exit(0);
+  const startServer = async () => {
+    try {
+      await connectDB();
+    } catch (err) {
+      console.warn('⚠️ Server starting while database connection is still pending:', err.message);
+    }
+
+    const server = app.listen(PORT, () => {
+      console.log(`=========================================`);
+      console.log(`🚀 AI Verse Server running on port ${PORT}`);
+      console.log(`📡 Health check: http://localhost:${PORT}/health`);
+      console.log(`📡 API Base:     http://localhost:${PORT}/api`);
+      console.log(`=========================================`);
     });
+
+    // Graceful Shutdown
+    const handleShutdown = (signal) => {
+      console.log(`\nReceived ${signal}. Gracefully shutting down...`);
+      server.close(async () => {
+        console.log('HTTP server closed.');
+        try {
+          await mongoose.connection.close(false);
+          console.log('MongoDB connection closed.');
+        } catch (e) {}
+        process.exit(0);
+      });
+    };
+
+    process.on('SIGINT', () => handleShutdown('SIGINT'));
+    process.on('SIGTERM', () => handleShutdown('SIGTERM'));
   };
 
-  process.on('SIGINT', () => handleShutdown('SIGINT'));
-  process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+  startServer();
 }
 
 module.exports = app;

@@ -38,7 +38,32 @@ const sendMail = async ({ to, subject, html, text, from, replyTo, reply_to, atta
   const rawFrom = process.env.RESEND_FROM_EMAIL || process.env.EMAIL_FROM || 'AI Verse <events@aiversevitb.in>';
   const defaultReplyTo = process.env.RESEND_REPLY_TO || process.env.EMAIL_REPLY_TO || 'aiverse@vishnu.edu.in';
 
-  const recipients = Array.isArray(to) ? to : [to];
+  const cleanRecipients = (toInput) => {
+    if (!toInput) return [];
+    const rawList = Array.isArray(toInput) ? toInput : [toInput];
+    const cleaned = [];
+    const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+    const FORMATTED_EMAIL_REGEX = /^[^<>]+<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+>$/;
+
+    for (const item of rawList) {
+      if (!item || typeof item !== 'string') continue;
+      const parts = item.split(/[,;]+/);
+      for (const part of parts) {
+        const clean = part.replace(/^["']|["']$/g, '').trim();
+        if (!clean) continue;
+        if (EMAIL_REGEX.test(clean) || FORMATTED_EMAIL_REGEX.test(clean)) {
+          cleaned.push(clean);
+        }
+      }
+    }
+    return Array.from(new Set(cleaned));
+  };
+
+  const recipients = cleanRecipients(to);
+  if (recipients.length === 0) {
+    throw new Error('Invalid `to` field. The email address needs to follow the `email@example.com` or `Name <email@example.com>` format.');
+  }
+
   let sender = (from || rawFrom || 'AI Verse <events@aiversevitb.in>').trim();
   if (sender.includes('dpdns.org')) {
     sender = sender.replace(/aiversevitb\.dpdns\.org/gi, 'aiversevitb.in').replace(/dpdns\.org/gi, 'aiversevitb.in');

@@ -3,7 +3,6 @@ const router = express.Router();
 const mongoose = require('mongoose');
 const Event = require('../models/Event');
 const Registration = require('../models/Registration');
-const connectDB = require('../config/db');
 const { optionalAuth, requireAdmin } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/errorHandler');
 const { pick } = require('../utils/sanitize');
@@ -110,10 +109,6 @@ router.get(
   '/',
   optionalAuth,
   asyncHandler(async (req, res) => {
-    try {
-      await connectDB();
-    } catch (e) {}
-
     const { category, track, isLive } = req.query;
     const cacheKey = `events_${category || ''}_${track || ''}_${isLive || ''}`;
     const now = Date.now();
@@ -182,10 +177,6 @@ router.get(
   '/:id',
   optionalAuth,
   asyncHandler(async (req, res) => {
-    try {
-      await connectDB();
-    } catch (e) {}
-
     const id = req.params.id;
     const now = Date.now();
 

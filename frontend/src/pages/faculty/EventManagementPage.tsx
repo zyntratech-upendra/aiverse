@@ -21,7 +21,8 @@ import {
   fetchAllQuizSubmissions,
   fetchQuizSessions,
   fetchJuryEvaluations,
-  uploadImage
+  uploadImage,
+  clearApiCache
 } from "../../services/apiClient";
 import { useModal } from "../../context/ModalContext";
 import {
@@ -81,7 +82,7 @@ import {
 import DatePicker from "../../components/ui/DatePicker";
 import TimePicker from "../../components/ui/TimePicker";
 import MemberSelectCombobox from "../../components/ui/MemberSelectCombobox";
-import { sendResendEmail } from "../../utils/resendEmailService";
+import { sendResendEmail, isValidEmailAddress, isCollegeDomainEmail } from "../../utils/resendEmailService";
 import { 
   buildRoundPromotionEmail, 
   buildCertificateEmail, 
@@ -539,7 +540,7 @@ const EventManagementPage: React.FC = () => {
     let pollEv: any = null;
     const loadEv = async () => {
       try {
-        const evData = await fetchEventById(eventAccessEvent.id).catch(() => null);
+        const evData = await fetchEventById(eventAccessEvent.id, true).catch(() => null);
         if (evData) {
           setEventAccessEvent((prev: any) => ({ ...prev, ...evData, id: evData.id || evData._id || eventAccessEvent.id }));
         }
@@ -1172,18 +1173,33 @@ const EventManagementPage: React.FC = () => {
       const teamName = isGroup ? reg.groupName : (reg.teamLeadName || reg.fullName || reg.name || "Individual Participant");
       const leadName = reg.teamLeadName || reg.fullName || reg.name || "Participant";
 
-      const leadPersonalEmail = (reg.teamLeadPersonalEmail || reg.personalEmail || "").trim().toLowerCase();
-      const leadCollegeEmail = (reg.teamLeadCollegeEmail || reg.collegeEmail || "").trim().toLowerCase();
-      const genericLeadEmail = (reg.teamLeadEmail || reg.userEmail || reg.leadEmail || reg.email || "").trim().toLowerCase();
+      const rawLeadPersonal = (reg.teamLeadPersonalEmail || reg.personalEmail || "").trim().toLowerCase();
+      const rawLeadCollege = (reg.teamLeadCollegeEmail || reg.collegeEmail || "").trim().toLowerCase();
+      const rawGenericLead = (reg.teamLeadEmail || reg.userEmail || reg.leadEmail || reg.email || "").trim().toLowerCase();
 
-      // Collect team lead emails only (either personal email or college email, or generic)
-      const leadEmails = Array.from(new Set([
-        leadPersonalEmail,
-        leadCollegeEmail,
-        genericLeadEmail
-      ].filter(Boolean)));
+      // Resolve strictly valid personal email (prefer explicit personalEmail, then non-college generic)
+      let resolvedPersonalEmail = "";
+      if (isValidEmailAddress(rawLeadPersonal) && !isCollegeDomainEmail(rawLeadPersonal)) {
+        resolvedPersonalEmail = rawLeadPersonal;
+      } else if (isValidEmailAddress(rawGenericLead) && !isCollegeDomainEmail(rawGenericLead)) {
+        resolvedPersonalEmail = rawGenericLead;
+      } else if (isValidEmailAddress(rawLeadPersonal)) {
+        resolvedPersonalEmail = rawLeadPersonal;
+      }
 
-      const leadEmail = leadPersonalEmail || leadCollegeEmail || genericLeadEmail;
+      const validCollegeEmail = (isValidEmailAddress(rawLeadCollege) && isCollegeDomainEmail(rawLeadCollege))
+        ? rawLeadCollege
+        : (isValidEmailAddress(rawGenericLead) && isCollegeDomainEmail(rawGenericLead) ? rawGenericLead : "");
+
+      const leadPersonalEmail = resolvedPersonalEmail;
+      const leadCollegeEmail = validCollegeEmail;
+      // Primary display lead email prioritizes personal email
+      const leadEmail = resolvedPersonalEmail || (isValidEmailAddress(rawGenericLead) ? rawGenericLead : "") || validCollegeEmail || "";
+
+      // For certificates dispatch: strictly personal emails only (no college email)
+      const leadEmails = resolvedPersonalEmail
+        ? [resolvedPersonalEmail]
+        : (leadEmail && isValidEmailAddress(leadEmail) ? [leadEmail] : []);
       const leadStudentId = reg.teamLeadStudentId || reg.studentId || "";
       const leadPhone = reg.teamLeadPhone || reg.phone || "";
 
@@ -1371,7 +1387,7 @@ const EventManagementPage: React.FC = () => {
 
     const confirmed = await showConfirm({
       title: `Dispatch Certificates to ${teamsToSend.length} ${roundLabel} Team(s)?`,
-      message: `You are about to email official "${certType}" certificates directly to the Team Lead of ${teamsToSend.length} team(s) (${totalAttendeesInBatch} total participants).\n\n⚡ Rate Limit Strategy:\n• Sending 9 teams at the same time (parallel)\n• 1.2s cooldown between batches to stay under Resend's 10 req/s rate limit\n• Total: ${totalBatches} batch${totalBatches > 1 ? "es" : ""}\n\nWould you like to proceed?`,
+      message: `You are about to email official "${certType}" certificates directly to the Personal Email of the Team Lead of ${teamsToSend.length} team(s) (${totalAttendeesInBatch} total participants).\n\n✉️ Delivery Channel:\n• Sent strictly to Personal Mail only (institutional/college emails excluded)\n\n⚡ Rate Limit Strategy:\n• Sending 9 teams at the same time (parallel)\n• 1.2s cooldown between batches to stay under Resend's 10 req/s rate limit\n• Total: ${totalBatches} batch${totalBatches > 1 ? "es" : ""}\n\nWould you like to proceed?`,
       confirmText: `🚀 Send to ${teamsToSend.length} Team(s)`,
       cancelText: "Cancel",
       type: "primary",
@@ -1407,7 +1423,7 @@ const EventManagementPage: React.FC = () => {
         current: processedCount,
         total: teamsToSend.length,
         currentName: `Batch ${batchNumber}: ${batch.map(t => t.teamName).slice(0, 3).join(", ")}${batch.length > 3 ? ` +${batch.length - 3} more` : ""}`,
-        currentEmail: `Dispatching ${batch.length} team lead emails simultaneously...`,
+        currentEmail: `Dispatching ${batch.length} team lead personal emails simultaneously...`,
         successCount,
         failCount,
         batchNumber,
@@ -1419,6 +1435,7 @@ const EventManagementPage: React.FC = () => {
       // Dispatch all 9 teams in this batch AT THE SAME TIME (concurrently in parallel)
       await Promise.all(
         batch.map(async (team) => {
+          let targetPersonalEmail = team.leadPersonalEmail || team.leadEmail || "";
           try {
             const leadCertId = team.certificateId || `AIV-${team.regId.slice(-6).toUpperCase()}-L`;
             const leadCertUrl = `${siteBaseUrl}/certificate/${leadCertId}?name=${encodeURIComponent(team.leadName)}&event=${encodeURIComponent(eventAccessEvent?.title || "AI Verse Event")}&type=${encodeURIComponent(certType)}&college=${encodeURIComponent(certCollegeName)}&date=${encodeURIComponent(certIssueDate)}&studentId=${encodeURIComponent(team.leadStudentId)}&team=${encodeURIComponent(team.teamName)}&mode=${encodeURIComponent(certTemplateMode)}&nameX=${encodeURIComponent(certNamePosX)}&nameY=${encodeURIComponent(certNamePosY)}&nameSize=${encodeURIComponent(certNameFontSize)}&nameColor=${encodeURIComponent(certNameColor)}&teamX=${encodeURIComponent(certTeamPosX)}&teamY=${encodeURIComponent(certTeamPosY)}&teamSize=${encodeURIComponent(certTeamFontSize)}&teamColor=${encodeURIComponent(certTeamColor)}&showTeam=${certShowTeamName}&rollX=${encodeURIComponent(certRollPosX)}&rollY=${encodeURIComponent(certRollPosY)}&rollSize=${encodeURIComponent(certRollFontSize)}&rollColor=${encodeURIComponent(certRollColor)}&showRoll=${certShowRollNo}&showQr=${certShowQrCode}`;
@@ -1447,26 +1464,53 @@ const EventManagementPage: React.FC = () => {
               })
             ];
 
-            // Send strictly to the team lead's email(s) only (either personal mail or college mail)
-            const recipientEmails = (Array.isArray(team.leadEmails) && team.leadEmails.length > 0)
-              ? team.leadEmails
-              : Array.from(new Set([
-                  team.leadPersonalEmail,
-                  team.leadCollegeEmail,
-                  team.leadEmail,
-                ].filter(Boolean)));
+            // Send strictly to the team lead's PERSONAL EMAIL ONLY (college mails excluded)
+            let recipientEmails: string[] = [];
+
+            if (team.leadPersonalEmail && isValidEmailAddress(team.leadPersonalEmail)) {
+              recipientEmails = [team.leadPersonalEmail];
+            } else if (Array.isArray(team.leadEmails) && team.leadEmails.length > 0) {
+              recipientEmails = team.leadEmails.filter(e => isValidEmailAddress(e) && !isCollegeDomainEmail(e));
+            }
+
+            // Fallback: check raw registration for any valid personal email
+            if (recipientEmails.length === 0) {
+              const candidates = [
+                team.rawRegistration?.teamLeadPersonalEmail,
+                team.rawRegistration?.personalEmail,
+                team.rawRegistration?.teamLeadEmail,
+                team.rawRegistration?.userEmail,
+                team.rawRegistration?.email,
+              ];
+              for (const cand of candidates) {
+                if (typeof cand === "string") {
+                  const cleaned = cand.trim().toLowerCase();
+                  if (isValidEmailAddress(cleaned) && !isCollegeDomainEmail(cleaned)) {
+                    recipientEmails = [cleaned];
+                    break;
+                  }
+                }
+              }
+            }
+
+            // Emergency fallback only if no personal email exists at all and lead email is valid
+            if (recipientEmails.length === 0 && team.leadEmail && isValidEmailAddress(team.leadEmail)) {
+              recipientEmails = [team.leadEmail];
+            }
 
             if (recipientEmails.length === 0) {
               failCount++;
-              console.warn(`[Certificates] Skipping team ${team.teamName} - no valid lead email found.`);
+              console.warn(`[Certificates] Skipping team "${team.teamName}" - no valid personal email found.`);
               return;
             }
+
+            targetPersonalEmail = recipientEmails[0];
 
             let emailData;
             if (team.isGroup && team.members.length > 0) {
               emailData = buildTeamCertificateEmail({
                 teamLeadName: team.leadName,
-                teamLeadEmail: team.leadEmail,
+                teamLeadEmail: targetPersonalEmail,
                 eventTitle: eventAccessEvent?.title || "AI Verse Event",
                 groupName: team.teamName,
                 certificateType: certType,
@@ -1585,7 +1629,7 @@ const EventManagementPage: React.FC = () => {
               successCount,
               failCount,
               currentName: team.teamName,
-              currentEmail: team.leadEmail,
+              currentEmail: targetPersonalEmail || team.leadPersonalEmail || team.leadEmail,
             } : null);
           }
         })
@@ -1787,18 +1831,22 @@ const EventManagementPage: React.FC = () => {
       const teamName = isGroup ? reg.groupName : (reg.teamLeadName || reg.fullName || reg.name || "Individual Participant");
       const leadName = reg.teamLeadName || reg.fullName || reg.name || "Participant";
       
-      const leadPersonalEmail = (reg.teamLeadPersonalEmail || reg.personalEmail || "").trim().toLowerCase();
-      const leadCollegeEmail = (reg.teamLeadCollegeEmail || reg.collegeEmail || "").trim().toLowerCase();
-      const genericLeadEmail = (reg.teamLeadEmail || reg.userEmail || reg.leadEmail || reg.email || "").trim().toLowerCase();
+      const rawLeadPersonal = (reg.teamLeadPersonalEmail || reg.personalEmail || "").trim().toLowerCase();
+      const rawLeadCollege = (reg.teamLeadCollegeEmail || reg.collegeEmail || "").trim().toLowerCase();
+      const rawGenericLead = (reg.teamLeadEmail || reg.userEmail || reg.leadEmail || reg.email || "").trim().toLowerCase();
 
-      // Collect team lead emails only (either personal email or college email, or both if available)
+      const leadPersonalEmail = isValidEmailAddress(rawLeadPersonal) ? rawLeadPersonal : "";
+      const leadCollegeEmail = isValidEmailAddress(rawLeadCollege) ? rawLeadCollege : "";
+      const genericLeadEmail = isValidEmailAddress(rawGenericLead) ? rawGenericLead : "";
+
+      // Prioritize personal email; ensure all candidates are strictly valid email formats
       const leadEmails = Array.from(new Set([
         leadPersonalEmail,
-        leadCollegeEmail,
-        genericLeadEmail
+        genericLeadEmail,
+        leadCollegeEmail
       ].filter(Boolean)));
 
-      const leadEmail = leadPersonalEmail || leadCollegeEmail || genericLeadEmail;
+      const leadEmail = leadPersonalEmail || genericLeadEmail || leadCollegeEmail;
       const leadStudentId = reg.teamLeadStudentId || reg.studentId || "";
       const leadPhone = reg.teamLeadPhone || reg.phone || "";
       const members = (Array.isArray(reg.members) ? reg.members : []).map((m: any, mIdx: number) => ({
@@ -2673,14 +2721,14 @@ const EventManagementPage: React.FC = () => {
           whatsGroupLink: resolvedEventWhatsLink,
         });
 
-        // Send strictly to the team lead's email(s) only (either personal mail or college mail) - NOT to other team members
+        // Send strictly to the team lead's email(s) only - NOT to other team members
         const recipientEmails = (Array.isArray(team.leadEmails) && team.leadEmails.length > 0)
-          ? team.leadEmails
+          ? team.leadEmails.filter((e: string) => isValidEmailAddress(e))
           : Array.from(new Set([
               team.leadPersonalEmail,
-              team.leadCollegeEmail,
               team.leadEmail,
-            ].filter(Boolean)));
+              team.leadCollegeEmail,
+            ].filter((e: string) => isValidEmailAddress(e))));
 
         if (recipientEmails.length === 0) {
           failCount++;
@@ -2847,14 +2895,14 @@ const EventManagementPage: React.FC = () => {
         whatsGroupLink: resolvedEventWhatsLink,
       });
 
-      // Send strictly to the team lead's email(s) only (either personal mail or college mail) - NOT to other team members
+      // Send strictly to the team lead's email(s) only - NOT to other team members
       const recipientEmails = (Array.isArray(team.leadEmails) && team.leadEmails.length > 0)
-        ? team.leadEmails
+        ? team.leadEmails.filter((e: string) => isValidEmailAddress(e))
         : Array.from(new Set([
             team.leadPersonalEmail,
-            team.leadCollegeEmail,
             team.leadEmail,
-          ].filter(Boolean)));
+            team.leadCollegeEmail,
+          ].filter((e: string) => isValidEmailAddress(e))));
 
       if (recipientEmails.length === 0) {
         await showAlert({
@@ -3074,19 +3122,29 @@ const EventManagementPage: React.FC = () => {
   const [showApiKeySetting, setShowApiKeySetting] = useState(false);
   const psFileInputRef = React.useRef<HTMLInputElement>(null);
 
-  const handleOpenMultiProblemModal = () => {
-    const existing = eventAccessEvent?.problemStatements || [];
-    const currR = eventAccessEvent?.currentRound || 1;
+  const handleOpenMultiProblemModal = async () => {
+    let targetEv = eventAccessEvent;
+    if (eventAccessEvent?.id) {
+      try {
+        const fresh = await fetchEventById(eventAccessEvent.id, true);
+        if (fresh) {
+          targetEv = { ...eventAccessEvent, ...fresh };
+          setEventAccessEvent(targetEv);
+        }
+      } catch {}
+    }
+    const existing = targetEv?.problemStatements || [];
+    const currR = targetEv?.currentRound || 1;
     if (existing.length > 0) {
       setProblemList(existing);
-    } else if (eventAccessEvent?.problemStatementTitle) {
+    } else if (targetEv?.problemStatementTitle) {
       setProblemList([{
         id: "ps_1",
         code: "PS-01",
-        title: eventAccessEvent.problemStatementTitle,
-        track: eventAccessEvent.problemStatementTrack || "General Track",
+        title: targetEv.problemStatementTitle,
+        track: targetEv.problemStatementTrack || "General Track",
         round: currR,
-        description: eventAccessEvent.problemStatement || ""
+        description: targetEv.problemStatement || ""
       }]);
     } else {
       setProblemList([]);
@@ -3250,6 +3308,28 @@ const EventManagementPage: React.FC = () => {
         problemStatementTrack: primaryPs?.track || "",
         problemStatement: primaryPs?.description || ""
       }));
+
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventAccessEvent.id || e._id === eventAccessEvent.id
+            ? {
+                ...e,
+                problemStatements: problemList,
+                problemStatementTitle: primaryPs?.title || "",
+                problemStatementTrack: primaryPs?.track || "",
+                problemStatement: primaryPs?.description || "",
+                updatedAt: Date.now()
+              }
+            : e
+        )
+      );
+
+      dataCache.remove("faculty_events");
+      dataCache.remove("public_events");
+      dataCache.remove("all_events");
+      dataCache.remove("org_dashboard_events");
+      dataCache.remove(`event_detail_${eventAccessEvent.id}`);
+      clearApiCache();
 
       setProblemSuccessMsg(`Successfully published ${problemList.length} problem statement(s) to all participant portals!`);
       setIsMultiProblemModalOpen(false);
@@ -5288,7 +5368,7 @@ const EventManagementPage: React.FC = () => {
     let fullEvent = eventObj;
     if (eventObj?.id) {
       try {
-        const backendEvent = await fetchEventById(eventObj.id).catch(() => null);
+        const backendEvent = await fetchEventById(eventObj.id, true).catch(() => null);
         if (backendEvent) {
           fullEvent = { ...eventObj, ...backendEvent, id: backendEvent.id || backendEvent._id || eventObj.id };
         }
@@ -15477,20 +15557,21 @@ AI Verse Competition Platform • Faculty Review Engine
                                 </td>
 
                                 <td className="py-4 px-4 font-mono text-slate-700 text-xs">
-                                  <div className="font-semibold text-slate-900">{team.leadEmail || "No Email"}</div>
-                                  {team.leadCollegeEmail && team.leadCollegeEmail !== team.leadEmail && (
-                                    <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                      🎓 {team.leadCollegeEmail}
+                                  <div className="font-semibold text-slate-900">{team.leadPersonalEmail || team.leadEmail || "No Personal Email"}</div>
+                                  {team.leadPersonalEmail ? (
+                                    <span className="text-[10px] font-sans font-bold text-emerald-600 block mt-0.5">
+                                      ✉️ Personal Mail Only
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-sans font-bold text-amber-600 block mt-0.5">
+                                      ⚠️ {team.leadEmail ? "Fallback Mail" : "No Personal Mail"}
+                                    </span>
+                                  )}
+                                  {team.leadCollegeEmail && team.leadCollegeEmail !== team.leadPersonalEmail && (
+                                    <div className="text-[11px] text-slate-400 font-mono mt-0.5" title="College email excluded from certificate dispatch">
+                                      🎓 {team.leadCollegeEmail} (excluded)
                                     </div>
                                   )}
-                                  {team.leadPersonalEmail && team.leadPersonalEmail !== team.leadEmail && (
-                                    <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                      ✉️ {team.leadPersonalEmail}
-                                    </div>
-                                  )}
-                                  <span className="text-[10px] font-sans font-bold text-amber-600 block mt-0.5">
-                                    👑 Team Lead Mail Only
-                                  </span>
                                 </td>
 
                                 <td className="py-4 px-4">
@@ -16848,15 +16929,15 @@ AI Verse Competition Platform • Faculty Review Engine
                                     )}
                                   </td>
                                   <td className="py-3.5 px-4 font-mono text-slate-700 text-xs">
-                                    <div className="font-semibold text-slate-900">{team.leadEmail || "No Email"}</div>
-                                    {team.leadCollegeEmail && team.leadCollegeEmail !== team.leadEmail && (
-                                      <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                                        🎓 {team.leadCollegeEmail}
-                                      </div>
-                                    )}
+                                    <div className="font-semibold text-slate-900">{team.leadPersonalEmail || team.leadEmail || "No Email"}</div>
                                     {team.leadPersonalEmail && team.leadPersonalEmail !== team.leadEmail && (
                                       <div className="text-[11px] text-slate-500 font-mono mt-0.5">
                                         ✉️ {team.leadPersonalEmail}
+                                      </div>
+                                    )}
+                                    {team.leadCollegeEmail && team.leadCollegeEmail !== team.leadEmail && team.leadCollegeEmail !== team.leadPersonalEmail && (
+                                      <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                                        🎓 {team.leadCollegeEmail}
                                       </div>
                                     )}
                                     <span className="text-[10px] font-sans font-bold text-amber-600 block mt-0.5">
