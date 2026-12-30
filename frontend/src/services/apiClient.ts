@@ -1,4 +1,4 @@
-export const PROD_API_BASE = 'https://aiversevitb.in/api';
+export const PROD_API_BASE = 'https://aiverse-api.vercel.app/api';
 import { dataCache } from '../utils/dataCache';
 
 export const getApiBase = (): string => {

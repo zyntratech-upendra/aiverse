@@ -27,7 +27,7 @@
     },
     {
       "source": "/api/(.*)",
-      "destination": "https://aiversevitb.in/api/$1"
+      "destination": "https://aiverse-api.vercel.app/api/$1"
     },
     {
       "source": "/(.*)",
