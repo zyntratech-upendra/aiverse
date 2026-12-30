@@ -37,7 +37,7 @@ const SEO: React.FC<SEOProps> = ({
     ? (image.startsWith("http") ? image : `${PRODUCTION_DOMAIN}${image.startsWith("/") ? "" : "/"}${image}`)
     : `${PRODUCTION_DOMAIN}/event-banner.png`;
 
-  const baseKeywords = "aiversevitb.in, aiversevitb, AI Verse VITB, aiverse vitb, VIT Bhimavaram, Vishnu Institute of Technology, AI & Data Science, Student Technical Club, Hackathons, Coding Competitions";
+  const baseKeywords = "aiverse, ai verse, aiversevitb.in, aiversevitb, AI Verse VITB, aiverse vitb, VIT Bhimavaram, Vishnu Institute of Technology, AI & Data Science, Student Technical Club, Hackathons, Coding Competitions";
   const combinedKeywords = keywords ? `${keywords}, ${baseKeywords}` : baseKeywords;
 
   return (

@@ -19,24 +19,5 @@ Disallow: /jury
 Disallow: /set-password
 Disallow: /login
 
-# Allow major search engines full access to public pages
-User-agent: Googlebot
-Allow: /
-
-User-agent: Bingbot
-Allow: /
-
-User-agent: Applebot
-Allow: /
-
-User-agent: Twitterbot
-Allow: /
-
-User-agent: facebookexternalhit
-Allow: /
-
 # Canonical XML Sitemap
 Sitemap: https://aiversevitb.in/sitemap.xml
-
-# Crawl delay
-Crawl-delay: 1
